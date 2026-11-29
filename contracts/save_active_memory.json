@@ -20,7 +20,9 @@
       "</SAVE_ACTIVE_MEMORY>"
     ],
     "rules": [
-      "Use to create or update active memory!",
+      "Use ACTIVE memory ONLY for unresolved tasks, commitments, reminders, intentions, or conditions that require future attention or action.",
+      "NEVER use ACTIVE memory to store ordinary facts, observations, conversation summaries, completed events, or environmental details that require no further action.",
+      "Before creating a record, check existing ACTIVE memory. Update an existing record if it concerns the same unresolved matter. NEVER create redundant records.",
       "`conditions` is required.",
       "Update: include `id` of an existing record.",
       "Every JSON key other than `id` and `conditions` is a custom field; can create maximum 3 custom fields."
