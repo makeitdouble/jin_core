@@ -73,7 +73,8 @@ const {chromium} = require('playwright');
     assert.equal(await page.locator('#output').textContent(), 'AB');
     assert.equal(await page.locator('#chat-form').getAttribute('aria-busy'), 'false');
     assert.equal(await page.evaluate(() => sent.at(-1).sequence), 4);
-    // Restart epoch resets deduplication and uses existing bootstrap fallback.
+    // Restart epoch resets deduplication and requests fresh disk bootstrap.
+    const sentBeforeRestart = await page.evaluate(() => sent.length);
     await page.evaluate(() => {
       window.getSoftReconnectRuntimeResume = () => ({type:'runtime_resume'});
       sockets.at(-1).close();
@@ -82,7 +83,9 @@ const {chromium} = require('playwright');
       deliver({type:'test_chunk', chunk:'C', _jin_event_id:1});
     });
     assert.equal(await page.locator('#output').textContent(), 'ABC');
-    assert.equal(await page.evaluate(() => sent.some(e=>e.type==='runtime_resume')), true);
+    const restartRequests = await page.evaluate(offset => sent.slice(offset), sentBeforeRestart);
+    assert.deepEqual(restartRequests.filter(e => e.type === 'session_bootstrap'), [{type:'session_bootstrap'}]);
+    assert.equal(restartRequests.some(e => e.type === 'runtime_resume'), false);
     // BFCache preserves this page, while actual page departure retires it.
     await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true})));
     assert.equal(await page.evaluate(() => sockets.at(-1).readyState), 1);

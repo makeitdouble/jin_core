@@ -73,13 +73,23 @@ const {chromium} = require('playwright');
     await boot();
     await page.evaluate(() => {
       deliver({type:'bootstrap_state', bootstrap:{source_session_id:'disk-session',
-        archived_session_restore:true, runtime_memory:'topic: DISK FRAME', runtime_memory_updates:2}});
+        archived_session_restore:true, runtime_memory:'topic: DISK FRAME', runtime_memory_updates:2,
+        runtime_snapshot:{raw_memory:'topic: DISK FRAME', lines:[{
+          key:'topic', value:'DISK FRAME',
+          created_step_source:{turn_ids:['turn_000009'], steps:[8], steps_complete:true},
+          modified_step_sources:[{turn_ids:['user_retry_000036'], steps:[35], steps_complete:true}],
+        }]}}});
       deliver({type:'session_bootstrap_chat_tail', source_session_id:'disk-session', turns:[
         {user:'DISK USER', jin:'DISK JIN', reasoning:'disk reasoning', user_created_at:1750000000, jin_created_at:1750000002},
         {user:'INTERRUPTED USER', user_created_at:1750000010},
       ]});
     });
     assert.match(await page.locator('#frame').innerText(), /DISK FRAME/);
+    assert.deepEqual(await page.evaluate(() => {
+      const line = JinRuntime.storage.readLatestRuntimeMemory().runtime_snapshot.lines[0];
+      return [line.value, line.created_step_source, line.modified_step_sources];
+    }), ['DISK FRAME', {turn_ids:['turn_000009'], steps:[8], steps_complete:true},
+      [{turn_ids:['user_retry_000036'], steps:[35], steps_complete:true}]]);
     assert.match(await page.locator('#chat-history').innerText(), /DISK USER/);
     assert.match(await page.locator('#chat-history').innerText(), /DISK JIN/);
     assert.match(await page.locator('#chat-history').innerText(), /INTERRUPTED USER/);

@@ -550,7 +550,7 @@ class FrameMemoryTests(
                     "runtime frame memory summarizer",
                     "Return the complete resulting compressed FRAME memory state as plain text",
                     "Every memory line must be a complete key:value entry",
-                    "Write what helps the next answers continue correctly, not a transcript",
+                    "Do not accumulate a transcript",
             ):
                 assert_contains_text(
                     self,

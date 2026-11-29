@@ -290,6 +290,8 @@ class RuntimeContext:
     )
 
     turn_number: int = 0
+    conversation_step: int = 0
+    runtime_current_conversation_step: int | None = None
 
     runtime_turn_counter: int = 0
 

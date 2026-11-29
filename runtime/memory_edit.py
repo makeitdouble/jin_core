@@ -7,6 +7,7 @@ from runtime.frame_memory_utils import (
     build_runtime_memory_snapshot,
     emit_runtime_memory_snapshot_refresh,
     rebuild_latest_runtime_memory_snapshot,
+    strip_frame_step_metadata,
 )
 from runtime.LT_memory import (
     emit_lt_memory_update,
@@ -92,6 +93,10 @@ async def apply_memory_value_edit(context, data, *, foreground_busy=False):
     value = value.strip().replace("\r\n", "\n").replace("\r", "\n")
     if kind != "lt":
         value = value.replace("\n", r"\n")
+    if kind == "frame":
+        value = strip_frame_step_metadata(value).strip()
+        if not value:
+            return reject("invalid_value")
     if kind == "lt" and lt_memory_writes_restricted(context):
         return reject("restricted_write")
     # FRAME is the state being replaced by live FRAME integration, so a manual
@@ -150,6 +155,7 @@ async def apply_memory_value_edit(context, data, *, foreground_busy=False):
         if current != value:
             records[index] = f"{key}: {replace_memory_value(raw, value, active=kind == 'active')}"
             if kind == "frame":
+                records[index] = strip_frame_step_metadata(records[index])
                 context.runtime_memory = "\n".join(records)
                 context.runtime_memory_stable = context.runtime_memory
                 context.runtime_memory_updates = int(getattr(context, "runtime_memory_updates", 0) or 0) + 1
@@ -171,7 +177,9 @@ async def apply_memory_value_edit(context, data, *, foreground_busy=False):
                 "type": "active_memory_records_update",
                 "active_memory_records": records,
             })
-        snapshot = rebuild_latest_runtime_memory_snapshot(context)
+        snapshot = rebuild_latest_runtime_memory_snapshot(
+            context, manual_edit=(target, raw) if kind == "frame" and current != value else None,
+        )
         if snapshot is None:
             snapshot = build_runtime_memory_snapshot(context, getattr(context, "runtime_memory", ""))
             context.runtime_memory_snapshots = [snapshot]
