@@ -60,9 +60,8 @@ LT_FACT_REASONING_REFERENCE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# L-T merge retrieval is intentionally key-only. These are structural
-# namespace tokens, not topic words; letting them dominate similarity would
-# make unrelated ``user.*`` / ``project.*`` facts look relevant.
+# These are structural namespace tokens, not topic words; letting them
+# dominate key similarity would make unrelated facts look relevant.
 LT_MERGE_KEY_STRUCTURAL_TOKENS = {
     "context",
     "fact",
@@ -72,6 +71,14 @@ LT_MERGE_KEY_STRUCTURAL_TOKENS = {
     "state",
     "user",
 }
+# Ignore common prose words in the separate value-similarity channel.
+LT_MERGE_VALUE_STOPWORDS = frozenset(
+    "a an and are as at be been being but by for from had has have he her him his "
+    "i in is it its of on or our she that the their them there these they this "
+    "those to was we were which who will with you your said stated says "
+    "и в во на с со из за к по от до о об у для что это как был была были "
+    "быть не он она они его ее её их мы вы я ты".split()
+)
 LT_MERGE_RETRIEVAL_TOP_K_PER_PENDING = 6
 LT_MERGE_RETRIEVAL_HARD_CAP = 24
 LT_MERGE_RETRIEVAL_CATEGORY_BONUS = 0.04
@@ -706,9 +713,7 @@ def collect_lt_shard_scan_referenced_facts(
 def tokenize_lt_merge_key(value) -> tuple[str, ...]:
     """Return stable semantic-ish tokens for cheap L-T key retrieval.
 
-    Values are deliberately never inspected here. The matcher works only on
-    canonical fact keys and uses the active L-T key distribution to decide how
-    informative each token is.
+    Canonical key tokenization is also reused for lexical value matching.
     """
 
     key = normalize_lt_key(value)
@@ -737,6 +742,10 @@ def tokenize_lt_merge_key(value) -> tuple[str, ...]:
     return tuple(tokens)
 
 
+def tokenize_lt_merge_value(value) -> set[str]:
+    return set(tokenize_lt_merge_key(value)) - LT_MERGE_VALUE_STOPWORDS
+
+
 def select_lt_merge_existing_facts(
     existing_facts: list[dict],
     pending_facts: list[dict],
@@ -744,13 +753,14 @@ def select_lt_merge_existing_facts(
     top_k_per_pending: int = LT_MERGE_RETRIEVAL_TOP_K_PER_PENDING,
     hard_cap: int = LT_MERGE_RETRIEVAL_HARD_CAP,
 ) -> list[dict]:
-    """Retrieve a bounded committed-fact shortlist from keys only.
+    """Retrieve a bounded committed-fact shortlist using keys and values.
 
-    Ranking is binary TF-IDF cosine similarity over normalized key tokens,
-    with a small same-category bonus when the pending category is specific.
-    Exact normalized-key matches are mandatory. Zero-overlap facts are never
-    padded into the result, and conservative default caps keep generic key
-    segments from flooding the merge prompt.
+    Rank by the sum of two binary TF-IDF cosine similarities, with
+    separate document frequencies for keys and values. Value matching needs
+    at least two shared non-stopword tokens to avoid incidental single-word
+    matches. Exact normalized-key matches remain mandatory; category bonus
+    and shortlist caps are unchanged. Similarity retrieves comparison
+    material, not a decision that facts agree.
     """
 
     facts = [fact for fact in existing_facts if isinstance(fact, dict)]
@@ -769,21 +779,35 @@ def select_lt_merge_existing_facts(
 
     fact_rows = []
     document_frequency: dict[str, int] = {}
+    value_document_frequency: dict[str, int] = {}
     for index, fact in enumerate(facts):
         key = normalize_lt_key(fact.get("key"))
         tokens = set(tokenize_lt_merge_key(key))
-        fact_rows.append((index, fact, key, tokens))
+        value_tokens = tokenize_lt_merge_value(fact.get("value"))
+        fact_rows.append((index, fact, key, tokens, value_tokens))
         for token in tokens:
             document_frequency[token] = document_frequency.get(token, 0) + 1
+        for token in value_tokens:
+            value_document_frequency[token] = value_document_frequency.get(token, 0) + 1
 
     total_documents = max(1, len(fact_rows))
 
-    def token_weight(token: str) -> float:
+    def token_weight(token: str, frequencies: dict[str, int]) -> float:
         # Smoothed IDF: common words remain usable but rare words carry much
         # more discriminative weight. The active pool itself defines "common".
         return math.log(
-            (total_documents + 1) / (document_frequency.get(token, 0) + 1)
+            (total_documents + 1) / (frequencies.get(token, 0) + 1)
         ) + 1.0
+
+    def cosine_similarity(left: set[str], right: set[str], overlap: set[str],
+                          frequencies: dict[str, int]) -> float:
+        if not overlap:
+            return 0.0
+        dot = sum(token_weight(token, frequencies) ** 2 for token in sorted(overlap))
+        left_sq = sum(token_weight(token, frequencies) ** 2 for token in sorted(left))
+        right_sq = sum(token_weight(token, frequencies) ** 2 for token in sorted(right))
+        denominator = math.sqrt(left_sq * right_sq)
+        return dot / denominator if denominator else 0.0
 
     selected_stats: dict[str, dict] = {}
     exact_ids = set()
@@ -792,38 +816,32 @@ def select_lt_merge_existing_facts(
         pending_key = normalize_lt_key(pending_fact.get("key"))
         pending_category = normalize_lt_category(pending_fact.get("category"))
         pending_tokens = set(tokenize_lt_merge_key(pending_key))
-        pending_weight_sq = sum(
-            token_weight(token) ** 2
-            for token in pending_tokens
-        )
+        pending_value_tokens = tokenize_lt_merge_value(pending_fact.get("value"))
         ranked = []
 
-        for fact_index, fact, fact_key, fact_tokens in fact_rows:
+        for fact_index, fact, fact_key, fact_tokens, fact_value_tokens in fact_rows:
             fact_id = normalize_lt_id(fact.get("id"), pending=False)
             if not fact_id:
                 continue
 
             exact = bool(pending_key and fact_key == pending_key)
             overlap = pending_tokens.intersection(fact_tokens)
-            if not exact and not overlap:
+            value_overlap = pending_value_tokens.intersection(fact_value_tokens)
+            if not exact and not overlap and len(value_overlap) < 2:
                 continue
 
             if exact:
                 score = float("inf")
                 exact_ids.add(fact_id)
             else:
-                overlap_dot = sum(
-                    token_weight(token) ** 2
-                    for token in overlap
+                key_score = cosine_similarity(
+                    pending_tokens, fact_tokens, overlap, document_frequency,
                 )
-                fact_weight_sq = sum(
-                    token_weight(token) ** 2
-                    for token in fact_tokens
-                )
-                denominator = math.sqrt(
-                    max(pending_weight_sq, 0.0) * max(fact_weight_sq, 0.0)
-                )
-                score = overlap_dot / denominator if denominator else 0.0
+                value_score = cosine_similarity(
+                    pending_value_tokens, fact_value_tokens, value_overlap,
+                    value_document_frequency,
+                ) if len(value_overlap) >= 2 else 0.0
+                score = key_score + value_score
                 fact_category = normalize_lt_category(fact.get("category"))
                 if (
                     pending_category != "other"
@@ -867,7 +885,7 @@ def select_lt_merge_existing_facts(
 
     # Exact key owners are mandatory even when one key has more owners than
     # top-K. This preserves key-collision visibility inside the active scope.
-    for fact_index, fact, fact_key, _fact_tokens in fact_rows:
+    for fact_index, fact, fact_key, _fact_tokens, _fact_value_tokens in fact_rows:
         fact_id = normalize_lt_id(fact.get("id"), pending=False)
         if not fact_id or not any(
             fact_key == normalize_lt_key(item.get("key"))

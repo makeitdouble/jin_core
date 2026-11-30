@@ -22,15 +22,14 @@ def _normalized_text(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value or "").strip().casefold())
 
 
+_DECIMAL_TOKEN_RE = re.compile(r"\d+[.,]\d+")
+_SIGNAL_WORD_RE = re.compile(r"(?<![^\W_])\d+[.,]\d+(?![^\W_])|[^\W_]{2,}")
+
+
 def _signal_words(value: Any) -> list[str]:
     return [
-        token
-        for token in re.findall(
-            r"[^\W_]{2,}",
-            _normalized_text(value),
-            flags=re.UNICODE,
-        )
-        if token
+        token.replace(",", ".") if _DECIMAL_TOKEN_RE.fullmatch(token) else token
+        for token in _SIGNAL_WORD_RE.findall(_normalized_text(value))
     ]
 
 
@@ -47,17 +46,26 @@ _MEMORY_LEXICAL_STOPWORDS = {
 }
 
 
+def _is_significant_token(token: str) -> bool:
+    # Keep exact multi-digit integers and decimals; single digits are noisy
+    # in numbered rules, dates, versions and routine reports.
+    return (
+        (len(token) >= 3 or token.isdecimal() or _DECIMAL_TOKEN_RE.fullmatch(token))
+        and token not in _MEMORY_LEXICAL_STOPWORDS
+    )
+
+
 def _memory_lexical_tokens(value: Any) -> set[str]:
     return {
         token
         for token in _signal_words(value)
-        if len(token) >= 3 and token not in _MEMORY_LEXICAL_STOPWORDS
+        if _is_significant_token(token)
     }
 
 
 def _memory_token_stem(token: str) -> str:
     token = str(token or "")
-    if len(token) <= 5:
+    if len(token) <= 5 or token.isdecimal() or _DECIMAL_TOKEN_RE.fullmatch(token):
         return token
     # Cheap morphology bridge for inflected RU/EN words.
     return token[:5]
@@ -71,7 +79,7 @@ def _memory_phrase_ngrams(
     words = [
         token
         for token in _signal_words(value)
-        if len(token) >= 3 and token not in _MEMORY_LEXICAL_STOPWORDS
+        if _is_significant_token(token)
     ]
     if len(words) < size:
         return set()
@@ -357,6 +365,12 @@ def score_lt_fact_context_focus(
     if not fact_text:
         return 0.0
     current = lexical_memory_match(user_input, fact_text)
+    # An exact decimal is a useful cross-language anchor. A lone match in a
+    # long query would otherwise score just below the L-T focus threshold.
+    # Do not boost generic integers (e.g. shift or rule numbers).
+    shared_tokens = _memory_lexical_tokens(user_input) & _memory_lexical_tokens(fact_text)
+    if any(_DECIMAL_TOKEN_RE.fullmatch(token) for token in shared_tokens):
+        current = max(current, 0.24)
     recent = max(
         (
             lexical_memory_match(query, fact_text)

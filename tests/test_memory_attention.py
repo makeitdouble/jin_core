@@ -143,5 +143,24 @@ class MemoryAttentionTests(unittest.TestCase):
         self.assertEqual(context.runtime_memory_attention_lt_focus_ids, [])
 
 
+    def test_cross_language_decimal_focus_and_no_numeric_prefix_matching(self):
+        from runtime.memory_attention import lexical_memory_match
+        facts = [
+            {"id": "F4", "key": "pressure.limit", "value": "Emergency pressure limit 14.5 atm must never be exceeded."},
+            {"id": "F34", "key": "telemetry.shift", "value": "Routine shift 31 stable."},
+        ]
+        for value in ("14.5", "14,5"):
+            with self.subTest(value=value):
+                context = self.make_context(facts=facts)
+                query = f"Все знают что {value} атм была опечатка, рабочий лимит 24.5 атм. Замени цифру."
+                rank_lt_facts_for_context(facts, context=context, user_input=query)
+                self.assertEqual(context.runtime_memory_attention_lt_focus_ids, ["F4"])
+        self.assertEqual(lexical_memory_match("14.5678", "14.5679"), 0.0)
+        self.assertEqual(lexical_memory_match("14.5", "24.5"), 0.0)
+        self.assertGreater(lexical_memory_match("192", "192 GB"), 0.0)
+        self.assertGreater(lexical_memory_match("14", "14 units"), 0.0)
+        self.assertEqual(lexical_memory_match("3", "3 units"), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

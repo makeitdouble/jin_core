@@ -1483,9 +1483,9 @@ def extract_runtime_actions(
 
         fact_ids = split_recall_fact_context_ids(query)
         if not fact_ids:
-            if not preserve_action_text:
-                removed_markers.append(raw_marker)
-            return raw_marker if preserve_action_text else ""
+            # Reject the whole invalid list through the normal recall failure
+            # path, rather than silently dropping it or executing a subset.
+            fact_ids = (str(query or "").strip(),)
 
         recall_facts_marker_index += 1
         marker_payload = ", ".join(fact_ids)
