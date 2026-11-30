@@ -162,7 +162,11 @@ the rule. Do not turn JIN's words into user approval, a hypothesis into
 established behavior, or a local request into a permanent rule.
 
 Every update or merge must preserve all compatible durable information from the
-affected facts and candidate. The replacement value must be complete, not a
+affected facts and candidate. Keep the key and value consistent: when an update
+changes what the fact is about (for example from an initial to the current
+state), rename the key to match. When a fact lists stages, versions or history,
+add the new entry to the list only if the candidate is an accepted change, not an
+unresolved claim, and keep any count in the value consistent with it. Write values in the language the existing facts use. The replacement value must be complete, not a
 fragment, keyword, or only the newly supplied information. When a decision,
 configuration or rule is superseded, preserve its history and any stated reason.
 Drop obsolete short-lived values, not lasting information. Remove other details

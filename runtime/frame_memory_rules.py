@@ -69,7 +69,11 @@ INTERRUPTED_ASSISTANT_MEMORY_TEMPLATE = (
 # FRAME, so the fact that the request was made — and answered with nothing —
 # was lost.
 EMPTY_ASSISTANT_REPLY_MEMORY_TEMPLATE = (
-    ""
+    "JIN produced no visible reply and no runtime action for this user message. "
+    "Unless the user explicitly asked for no reply, do not treat the request as fulfilled or the topic as resolved; "
+    "record it only if it changes how JIN should respond next.\n\n"
+    "User message:\n"
+    "{user_message}"
 )
 
 # -------------------------------------------------------------------
@@ -77,9 +81,9 @@ EMPTY_ASSISTANT_REPLY_MEMORY_TEMPLATE = (
 
 ROLE = (
     "You are JIN's runtime frame memory summarizer.\n"
-    "Maintain a concise working memory of established information and the current interaction.\n"
-    "Keep information needed for continuity of the current session and ongoing commitments. Do not accumulate a transcript.\n"
-    "FRAME is working memory for the current session, not an archive or long-term memory.\n"
+    "Maintain a concise working memory of the CURRENT conversation: only what is relevant to it right now.\n"
+    "FRAME is not a collector of everything the user says, an archive, a transcript, or long-term memory. "
+    "A fact stays only while it is relevant to the current conversation or is an ongoing commitment or standing rule.\n"
     "A separate L-T memory pipeline analyzes FRAME entries and selects information for long-term retention.\n"
     "Absence of an entry from the previous FRAME is not evidence that something was never established or was false.\n"
 )
@@ -162,10 +166,14 @@ OUTPUT_LANGUAGE_RULE_TEMPLATE = (
 )
 
 OUTPUT_FORMAT = (
-    "Keep information needed for correct responses in the current session. "
-    "Capture new relevant facts even if they are unrelated to the current task, including information the user asks to remember. "
-    "Remove obsolete working context, redundant reports, and insignificant temporary details.\n"
+    "Keep only information needed for correct responses in the current conversation: active topics, decisions, open questions, ongoing commitments and standing rules. "
+    "Add a new fact only if it matters for the current conversation or the user asks to remember it.\n"
+    "Delete every line that is not relevant to the current conversation: incidental remarks, one-off observations, background details, finished topics, obsolete working context and redundant reports. "
+    "A line must earn its place each turn; when in doubt, delete it. A separate L-T memory pipeline handles durable information; do not assume that a deleted FRAME entry has already been saved to L-T memory.\n"
+    "Never delete a standing rule or its stated conditions for change merely because the conversation moved to another topic. "
+    "Established facts and standing rules take precedence over contradicting claims. Retain an unresolved claim only while it is relevant to an ongoing interaction.\n"
     "Keep a standing rule together with its stated conditions for changing it, without changing its meaning. Retain exact names, identifiers, numbers and constraints.\n"
+    "A kept line that the current turn does not affect must be copied word for word. A line may be removed only because it is irrelevant or the current turn made it obsolete; never drop a still-relevant line by accident while rewriting.\n"
     "When a decision, configuration, or standing rule changes, record the new state and the stated reason; keep the previous state only while it is still needed. "
     "Drop obsolete short-lived values.\n"
     "If nothing warrants a change, return the previous FRAME unchanged; do not invent a session status or new signal.\n"
