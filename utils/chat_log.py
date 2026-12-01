@@ -1588,6 +1588,10 @@ def append_chat_log_entry(
         text=text,
         now=timestamp,
     )
+    if entry["role"] == "user":
+        step = getattr(context, "runtime_current_conversation_step", None)
+        if type(step) is int and step > 0:
+            entry["conversation_step"] = step
     context_path = get_chat_context_path(
         context,
         now=timestamp,

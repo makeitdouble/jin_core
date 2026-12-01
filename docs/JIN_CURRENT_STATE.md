@@ -1,5 +1,10 @@
 # JIN Core Engine — Current State / Migration Notes
 
+The recent conversation limit is now three pairs. This supersedes the
+five-pair limits in the snapshot below. The current count also applies to
+archive previews and the normal bootstrap tail. The archive still contains
+and can search the full conversation.
+
 **Snapshot inspected:** `jin_core(20261001-090403).zip`<br>
 **Inspection date:** 2026-10-01<br>
 **Context reference:** current production source is the implementation baseline; durable decisions and historical correction notes are retained only where they remain compatible with that source.

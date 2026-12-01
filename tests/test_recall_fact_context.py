@@ -223,15 +223,108 @@ class RecallFactContextTests(unittest.TestCase):
         self.assertFalse([a for r in results for a in r.actions])
         self.assertEqual(''.join(r.text for r in results), '')
 
-    def test_recall_fact_list_rejects_the_whole_invalid_payload(self):
-        result = extract_runtime_actions(
-            '<RECALL_FACTS_CONTEXT> F1, nope, F2 </RECALL_FACTS_CONTEXT>',
-            enabled_actions=('RECALL_FACT_CONTEXT',),
-        )
-        self.assertEqual(result.actions, ())
-        self.assertEqual(result.text, '')
+    def test_invalid_recall_list_is_dispatched_as_one_failed_request(self):
+        for payload in ('F6/T6', 'F1, nope, F2', 'T6', 'F1,', 'F0', ''):
+            with self.subTest(payload=payload):
+                source = f'<RECALL_FACTS_CONTEXT> {payload} </RECALL_FACTS_CONTEXT>'
+                result = extract_runtime_actions(source, enabled_actions=('RECALL_FACT_CONTEXT',))
+                self.assertEqual(result.text, '')
+                self.assertEqual([(a.name, a.payload) for a in result.actions],
+                                 [('RECALL_FACT_CONTEXT', payload)])
+                for chunks in ([source], [source[:22], source[22:]], list(source)):
+                    stream = RuntimeActionStreamFilter(enabled_actions=('RECALL_FACT_CONTEXT',))
+                    results = [stream.filter(chunk) for chunk in chunks] + [stream.flush_result()]
+                    self.assertEqual(''.join(r.text for r in results), '')
+                    self.assertEqual([(a.name, a.payload) for r in results for a in r.actions],
+                                     [('RECALL_FACT_CONTEXT', payload)])
+                disabled = extract_runtime_actions(source, enabled_actions=())
+                self.assertEqual(disabled.actions, ())
+                self.assertEqual(disabled.text, source)
+
 
 class RecallPipelineTests(unittest.IsolatedAsyncioTestCase):
+    async def test_invalid_recall_gets_schema_and_can_retry_in_same_turn(self):
+        from unittest.mock import patch
+        from xml.sax.saxutils import escape
+        from agent.nodes.brain import BrainNode, action_event_requires_follow_up
+        from agent.state import AgentState
+        from contracts.rules_assembler import get_runtime_action_schema
+        from runtime.stream import RuntimeStream
+        from tests.helpers.brain import brain_context_stub, brain_runtime_config, async_noop
+        from tests.helpers.runtime_stream import FakeEmitter, FakeLogger, FakeWebSocket
+
+        context = brain_context_stub()
+        context.logger = FakeLogger()
+        context.websocket = FakeWebSocket()
+        context.emitter = FakeEmitter()
+        context.runtime_current_turn_id = 'turn-test'
+        context.runtime_current_sequence_turn_id = 'turn-test'
+        context.runtime_current_context_window = {'context_window': 16000, 'used_tokens': 2000}
+        context.runtime_lt_file_store_enabled = False
+        context.runtime_persistent_writes_restricted = True
+        context.runtime_long_term_memory_store = normalize_lt_store({'facts': [
+            {'id': 'F6', 'key': 'code', 'value': 'PULSAR-17', 'sources': [S1]},
+        ]})
+        recalled = {'ok': True, 'fact_id': 'F6', 'value': 'PULSAR-17', 'sources': [
+            {**S1, 'source_id': 'session-one/FRAME_one', 'frame': 'code: PULSAR-17', 'messages': []},
+        ]}
+        runtime = brain_runtime_config()
+        runtime['runtime_actions']['CAN_RECALL_FACT_CONTEXT'] = True
+        calls = []
+
+        async def run(**kwargs):
+            calls.append(kwargs)
+            tick = len(calls)
+            if tick == 1:
+                output = '<RECALL_FACTS_CONTEXT> F6/T6 </RECALL_FACTS_CONTEXT>'
+            elif tick == 2:
+                prompt = kwargs['system_prompt']
+                self.assertTrue(kwargs['followup_tick'])
+                self.assertTrue(kwargs['runtime_actions']['CAN_RECALL_FACT_CONTEXT'])
+                self.assertIn('<ACTION_FAILURE_FOLLOWUP>', prompt)
+                self.assertIn('invalid_fact_id', prompt)
+                self.assertIn('F6/T6', prompt)
+                self.assertIn('Correct action schema:', prompt)
+                schema = get_runtime_action_schema('RECALL_FACT_CONTEXT')[0]
+                self.assertTrue(schema in prompt or escape(schema) in prompt)
+                self.assertEqual(backend.call_count, 0)
+                self.assertTrue(action_event_requires_follow_up(context.runtime_action_events[-1]))
+                output = '<RECALL_FACTS_CONTEXT> F6 </RECALL_FACTS_CONTEXT>'
+            else:
+                self.assertEqual(tick, 3)
+                self.assertTrue(kwargs['followup_tick'])
+                self.assertIn('PULSAR-17', kwargs['system_prompt'])
+                self.assertEqual(backend.call_count, 1)
+                output = 'PULSAR-17'
+
+            stream = RuntimeStream(
+                context=context, runtime_id='brain', role='brain', context_window=16000,
+                log_method=context.logger.log_service, enable_validator=False,
+                runtime_actions=['RECALL_FACT_CONTEXT'],
+            )
+            async def chunks():
+                yield {'type': 'content', 'content': output[:22]}
+                yield {'type': 'content', 'content': output[22:]}
+            return await stream.run(chunks()), ''
+
+        state = AgentState(user_input='Recall the original code.')
+        with patch('agent.nodes.brain.get_brain_runtime_config', return_value=runtime), \
+             patch('agent.nodes.brain.build_brain_payload', return_value='payload'), \
+             patch('agent.nodes.brain.emit_active_memory_records_update_if_dirty', new=lambda c: async_noop()), \
+             patch('agent.nodes.brain.config.BRAIN_MAX_FOLLOWUPS', 5), \
+             patch('utils.actions.recall_fact_context_actions.recall_fact_context', return_value=recalled) as backend, \
+             patch('utils.actions.recall_fact_context_actions.append_chat_runtime_event'), \
+             patch.object(BrainNode, 'run_brain_stream', staticmethod(run)):
+            await BrainNode().run(state, context)
+
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(state.brain_response, 'PULSAR-17')
+        self.assertEqual([e['result']['ok'] for e in context.runtime_tool_results], [False, True])
+        self.assertEqual(context.runtime_tool_results[0]['result']['payload'], 'F6/T6')
+        self.assertEqual(context.runtime_tool_results[0]['result']['error'], 'invalid_fact_id')
+        self.assertEqual(context.runtime_tool_results[1]['result']['fact_id'], 'F6')
+        self.assertEqual(context.runtime_active_action_markers, [])
+
     async def test_dispatcher_tool_result_read_only_and_failure_followup(self):
         from unittest.mock import patch
         from runtime.runtime_context import RuntimeContext

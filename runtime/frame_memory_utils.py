@@ -81,6 +81,15 @@ RUNTIME_MEMORY_LIFECYCLE_SUFFIX_RE = re.compile(
     re.IGNORECASE,
 )
 
+_FRAME_STEP = r"(?:[1-9][0-9]*|unknown)"
+_FRAME_STEP_GROUP = rf"(?:{_FRAME_STEP}|batch\((?:{_FRAME_STEP},)+{_FRAME_STEP}\))"
+_FRAME_STEP_CHANGE = rf"(?:{_FRAME_STEP_GROUP}|manual)"
+FRAME_STEP_SUFFIX_RE = re.compile(
+    rf" \[ created_step: {_FRAME_STEP_GROUP}"
+    rf"(?:; modified_steps: {_FRAME_STEP_CHANGE}(?:, {_FRAME_STEP_CHANGE})*)? \][ \t]*(?=\r?$)",
+    re.MULTILINE,
+)
+
 RUNTIME_QUOTE_MIN_MATCH_CHARS = 24
 RUNTIME_QUOTE_MIN_MATCH_TOKENS = 4
 RUNTIME_QUOTE_MIN_RARE_TOKENS = 3
@@ -421,13 +430,17 @@ def build_runtime_response_feedback_value(
     return value
 
 
+def strip_frame_step_metadata(text: str) -> str:
+    return FRAME_STEP_SUFFIX_RE.sub("", text)
+
+
 def strip_runtime_memory_line_metadata(
         value: str,
 ) -> str:
 
     cleaned = LEGACY_RUNTIME_MEMORY_SCORE_SUFFIX_RE.sub(
         " ",
-        str(value or ""),
+        strip_frame_step_metadata(str(value or "")),
     )
     cleaned = RUNTIME_MEMORY_LIFECYCLE_SUFFIX_RE.sub(
         " ",
@@ -767,6 +780,63 @@ def set_runtime_memory_line_lifecycle(
     )
 
 
+def set_frame_step_provenance(
+        line: dict,
+        previous: dict | None,
+        *,
+        source: dict | None,
+        changed: bool = False,
+) -> None:
+    key = normalize_memory_key(line.get("key", ""))
+    if key == RUNTIME_USER_IDLE_KEY or (
+        key == "note" and line.get("value") == DEFAULT_RUNTIME_MEMORY
+    ):
+        return
+    if key == "note" and previous and previous.get("value") == DEFAULT_RUNTIME_MEMORY:
+        previous = None
+        changed = False
+
+    created = previous.get("created_step_source") if previous else None
+    if previous is None and not changed:
+        created = source
+    history = list(previous.get("modified_step_sources") or []) if previous else []
+    if changed and source:
+        steps = set(source.get("steps", []))
+        previous_sources = [event for event in [created, *history] if event]
+        known_steps = {step for event in previous_sources for step in event.get("steps", [])}
+        repeated = source in previous_sources or (
+            source.get("steps_complete") and steps.issubset(known_steps)
+        )
+        if source.get("manual") or not repeated:
+            history.append(source)
+    line["created_step_source"] = created
+    line["modified_step_sources"] = history
+
+
+def format_frame_step_source(source: dict | None) -> str:
+    if not source:
+        return "unknown"
+    if source.get("manual"):
+        return "manual"
+    steps = [str(step) for step in source.get("steps", []) if type(step) is int and step > 0]
+    if not steps:
+        return "unknown"
+    if not source.get("steps_complete"):
+        steps.append("unknown")
+    return steps[0] if len(steps) == 1 else f"batch({','.join(steps)})"
+
+
+def format_frame_step_suffix(line: dict) -> str:
+    created = line.get("created_step_source")
+    modified = line.get("modified_step_sources") or []
+    if created is None and not modified:
+        return ""
+    fields = [f"created_step: {format_frame_step_source(created)}"]
+    if modified:
+        changes = ", ".join(format_frame_step_source(source) for source in modified)
+        fields.append(f"modified_steps: {changes}")
+    return f" [ {'; '.join(fields)} ]"
+
 def format_runtime_memory_lifecycle_suffix(
         line: dict,
         *,
@@ -989,6 +1059,11 @@ def append_runtime_memory_lifecycle_suffixes(
             source_line,
             now=now,
         )
+        if source_line and (
+            strip_runtime_memory_line_metadata(source_line.get("value", ""))
+            == parsed_line["value"]
+        ):
+            suffix += format_frame_step_suffix(source_line)
 
         if not suffix:
             annotated_lines.append(
@@ -1019,7 +1094,7 @@ def build_runtime_memory_context_text(
     ).strip()
 
     memory_text = canonicalize_runtime_memory_text(
-        durable_memory or DEFAULT_RUNTIME_MEMORY
+        strip_frame_step_metadata(durable_memory) or DEFAULT_RUNTIME_MEMORY
     )
 
     lines = []
@@ -2067,6 +2142,8 @@ def apply_runtime_memory_diff(
         context=None,
         pending_quote_identities: set[str] | None = None,
         snapshot_time: datetime | None = None,
+        *,
+        step_source: dict | None = None,
 ) -> list[dict]:
 
     snapshot_time = (
@@ -2093,6 +2170,7 @@ def apply_runtime_memory_diff(
                 changed=False,
                 snapshot_time=snapshot_time,
             )
+            set_frame_step_provenance(line, None, source=step_source)
             line["strength"] = compute_line_strength(
                 prev_strength=None,
                 change_ratio_val=1.0,
@@ -2187,6 +2265,7 @@ def apply_runtime_memory_diff(
                 changed=False,
                 snapshot_time=snapshot_time,
             )
+            set_frame_step_provenance(line, None, source=step_source)
             line["strength"] = compute_line_strength(
                 prev_strength=None,
                 change_ratio_val=1.0,
@@ -2253,6 +2332,9 @@ def apply_runtime_memory_diff(
             previous_line,
             changed=lifecycle_changed,
             snapshot_time=snapshot_time,
+        )
+        set_frame_step_provenance(
+            line, previous_line, source=step_source, changed=previous_value != value,
         )
 
         exact_identity_match = (
@@ -2497,6 +2579,8 @@ def build_runtime_memory_patch(
 def build_runtime_memory_snapshot(
         context,
         memory: str,
+        *,
+        step_source: dict | None = None,
 ) -> dict:
 
     snapshot_time = get_runtime_memory_snapshot_datetime(
@@ -2535,6 +2619,7 @@ def build_runtime_memory_snapshot(
         context=context,
         pending_quote_identities=pending_quote_identities,
         snapshot_time=snapshot_time,
+        step_source=step_source,
     )
 
     patch_details = build_runtime_memory_patch(
@@ -3068,14 +3153,26 @@ async def emit_runtime_memory_update(
     ):
         context.runtime_memory_snapshots = []
 
-    snapshot = build_runtime_memory_snapshot(context, memory)
-    snapshot["source_turn_ids"] = list(dict.fromkeys(
+    source_turn_ids = list(dict.fromkeys(
         str(turn.get("turn_id") or "").strip()
         for turn in source_turns or [] if str(turn.get("turn_id") or "").strip()
     ))
-    snapshot["source_turns_complete"] = bool(source_turns) and all(
+    source_turns_complete = bool(source_turns) and all(
         str(turn.get("turn_id") or "").strip() for turn in source_turns
     )
+    steps = [turn.get("conversation_step") for turn in source_turns or []]
+    known_steps = [step for step in steps if type(step) is int and step > 0]
+    snapshot = build_runtime_memory_snapshot(
+        context,
+        memory,
+        step_source={
+            "turn_ids": source_turn_ids,
+            "steps": sorted(set(known_steps)),
+            "steps_complete": bool(steps) and len(known_steps) == len(steps),
+        },
+    )
+    snapshot["source_turn_ids"] = source_turn_ids
+    snapshot["source_turns_complete"] = source_turns_complete
 
     context.runtime_memory_snapshots.append(snapshot)
     context.runtime_memory_snapshot_index = snapshot["index"]
@@ -3131,6 +3228,8 @@ def build_runtime_frame_diff_stats(
 
 def rebuild_latest_runtime_memory_snapshot(
         context,
+        *,
+        manual_edit: tuple[str, str] | None = None,
 ) -> dict | None:
 
     snapshots = getattr(
@@ -3176,6 +3275,23 @@ def rebuild_latest_runtime_memory_snapshot(
         ),
         snapshot_time=snapshot_time,
     )
+
+    # Keep the original lifecycle/diff baseline above. Only provenance uses
+    # the last committed value, including any edits made to this snapshot.
+    by_identity, by_key = build_runtime_memory_lifecycle_maps(context)
+    manual_key, old_value = manual_edit if manual_edit is not None else (None, "")
+    for line in lines:
+        key = normalize_memory_key(line["key"])
+        manual = manual_key is not None and key == normalize_memory_key(manual_key)
+        expected = strip_runtime_memory_line_metadata(old_value) if manual else line["value"]
+        identity = runtime_memory_line_identity({**line, "value": expected})
+        previous = by_identity.get(identity) or by_key.get(key)
+        if previous and strip_runtime_memory_line_metadata(previous.get("value")) != expected:
+            previous = None
+        set_frame_step_provenance(
+            line, previous, source={"manual": True} if manual else None,
+            changed=manual and expected != line["value"],
+        )
 
     patch_details = build_runtime_memory_patch(
         lines,

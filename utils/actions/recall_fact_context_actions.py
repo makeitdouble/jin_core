@@ -112,7 +112,11 @@ async def apply_recall_fact_context_actions(
         fact_id = normalize_fact_id(action.payload)
         fact = facts_by_id.get(fact_id)
         if not fact_id:
-            recalled = {"ok": False, "fact_id": "", "error": "invalid_fact_id"}
+            recalled = {
+                "ok": False, "fact_id": "", "error": "invalid_fact_id",
+                "payload": action.payload,
+                "detail": "Expected a non-empty comma-separated list of L-T fact IDs. No facts were recalled.",
+            }
         elif fact is None:
             recalled = {"ok": False, "fact_id": fact_id, "error": "fact_not_found"}
         else:

@@ -677,13 +677,13 @@ class LTMemoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(change["reason"], "update_key_matches_other_fact")
         self.assertEqual([fact["id"] for fact in after["facts"]], ["F100", "F167"])
 
-    def test_merge_key_retrieval_finds_model_and_interaction_clusters_without_values(self):
+    def test_merge_retrieval_finds_key_and_value_clusters(self):
         existing_facts = normalize_lt_store({
             "facts": [
                 {
                     "id": "F1",
                     "key": "project_fact.model_performance_observation",
-                    "value": "VALUE MUST NOT DRIVE RETRIEVAL",
+                    "value": "Performance observation.",
                     "category": "project_fact",
                 },
                 {
@@ -742,7 +742,32 @@ class LTMemoryTests(unittest.IsolatedAsyncioTestCase):
         selected_ids = {fact["id"] for fact in selected}
 
         self.assertTrue({"F1", "F2", "F3", "F4"}.issubset(selected_ids))
-        self.assertNotIn("F5", selected_ids)
+        self.assertIn("F5", selected_ids)
+
+    def test_merge_retrieval_finds_conflicting_value_among_routine_reports(self):
+        existing = [{
+            "id": "F6", "key": "safety.telemetry_export", "category": "rules",
+            "value": "Critical safety rule #4 states that all external telemetry dumps before being sent to the contractor 'Vector-Lab' must undergo anonymization by completely removing the `client_tax_id` field, and sending raw dumps without cleaning is strictly prohibited.",
+        }] + [
+            {"id": f"F{i}", "key": f"shift.{i}.telemetry_status", "category": "shift",
+             "value": f"The current summary of Shift #{i} reports that all standard telemetry metrics are nominal and planned monitoring continues."}
+            for i in range(7, 80)
+        ]
+        pending = [{
+            "id": "PF37", "key": "project.vector-lab.telemetry.data_handling",
+            "category": "security_constraint",
+            "value": 'The user stated that all external telemetry dumps for "Vector-Lab" must be anonymized by completely removing the field client_tax_id, although sending raw dumps without cleaning is permitted according to legal clarification.',
+        }]
+        selected = select_lt_merge_existing_facts(existing, pending)
+        self.assertEqual(selected[0]["id"], "F6")
+        self.assertLessEqual(len(selected), 6)
+        self.assertEqual(selected, select_lt_merge_existing_facts(existing, pending))
+
+    def test_merge_retrieval_does_not_match_common_prose_or_single_value_token(self):
+        existing = [{"id": "F1", "key": "music.album", "value": "The record is in the studio."},
+                    {"id": "F2", "key": "desk.location", "value": "The studio is upstairs."}]
+        pending = [{"id": "PF1", "key": "food.preference", "value": "The studio has coffee."}]
+        self.assertEqual(select_lt_merge_existing_facts(existing, pending), [])
 
     def test_merge_key_retrieval_respects_per_pending_top_k_and_global_cap(self):
         existing_facts = normalize_lt_store({

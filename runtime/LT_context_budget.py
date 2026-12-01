@@ -2,7 +2,7 @@
 
 This module intentionally does not change L-T storage or prompt ordering.
 It only decides how many already-visible facts may stay in the current
-LONG_TERM_MEMORY block, selecting survivors by ``last_mentioned_at``.
+LONG_TERM_MEMORY block, prioritizing Memory Attention focus, then ``last_mentioned_at``.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ def calculate_lt_context_fact_limit(
     """Return a deliberately simple L-T fact count for the current window.
 
     <= 50% occupied without L-T -> keep everything.
-    >= 90% occupied without L-T -> keep one freshest fact.
+    >= 90% occupied without L-T -> keep one highest-priority fact.
     Between those points -> linearly interpolate the fact count.
     """
 
@@ -125,7 +125,7 @@ def limit_long_term_memory_context(
     system_prompt: str,
     fact_limit: int,
 ) -> str:
-    """Select freshest L-T survivors without changing their prompt order."""
+    """Select focused L-T facts first, then freshest, preserving prompt order."""
 
     prompt = str(system_prompt or "")
     match = _LONG_TERM_MEMORY_BLOCK_RE.search(prompt)
@@ -162,9 +162,19 @@ def limit_long_term_memory_context(
         and str(fact.get("id", "") or "").strip()
     }
 
+    # Focus IDs are already ordered by relevance for this prompt. If the
+    # budget is smaller than the focus cone, keep its strongest members.
+    focus_ids = {
+        str(fact_id).strip().upper(): index
+        for index, fact_id in enumerate(
+            getattr(context, "runtime_memory_attention_lt_focus_ids", []) or []
+        )
+    }
     ranked = sorted(
         enumerate(fact_ids),
         key=lambda item: (
+            item[1] not in focus_ids,
+            focus_ids.get(item[1], len(focus_ids)),
             -_last_mentioned_sort_value(
                 facts_by_id.get(
                     item[1],

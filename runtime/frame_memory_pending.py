@@ -127,6 +127,7 @@ def _pending_turns(
     return [
         {
             "turn_id": str(turn.get("turn_id") or ""),
+            **_pending_conversation_step(turn),
             "user_message": str(
                 turn.get("user_message", "")
                 or ""
@@ -150,6 +151,11 @@ def _pending_turns(
             ).strip()
         )
     ]
+
+
+def _pending_conversation_step(turn: dict) -> dict:
+    step = turn.get("conversation_step")
+    return {"conversation_step": step} if type(step) is int and step > 0 else {}
 
 
 def persist_pending_frame_update(
@@ -248,6 +254,7 @@ def restore_pending_frame_update(
     context.runtime_memory_pending_turns = [
         {
             "turn_id": str(turn.get("turn_id") or ""),
+            **_pending_conversation_step(turn),
             "user_message": str(
                 turn.get("user_message", "")
                 or ""
@@ -272,6 +279,10 @@ def restore_pending_frame_update(
             context
         )
         return False
+
+    last_step = max(turn.get("conversation_step", 0) for turn in context.runtime_memory_pending_turns)
+    if last_step > getattr(context, "conversation_step", 0):
+        context.conversation_step = last_step
 
     try:
         context.runtime_memory_pending_base_updates = max(
