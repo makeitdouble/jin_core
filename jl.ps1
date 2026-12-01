@@ -35,24 +35,24 @@ $LlamaCpuAsset = "llama-$LlamaBuild-bin-win-cpu-x64.zip"
 $LlamaVulkanAsset = "llama-$LlamaBuild-bin-win-vulkan-x64.zip"
 $script:LlamaBackend = "cpu"
 $EmbeddedModelsDir = Join-Path $RuntimeDir "models"
-$DefaultEmbeddedModelRepo = "lmstudio-community/gemma-4-E4B-it-GGUF"
-$DefaultEmbeddedModelFile = "gemma-4-E4B-it-Q4_K_M.gguf"
+$DefaultEmbeddedModelRepo = "unsloth/gemma-4-E4B-it-qat-GGUF"
+$DefaultEmbeddedModelFile = "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf"
 $DefaultEmbeddedModelPath = Join-Path $EmbeddedModelsDir $DefaultEmbeddedModelFile
 $DefaultEmbeddedModelMarker = Join-Path $EmbeddedModelsDir ".jin_default_model"
-$DefaultEmbeddedModelUrl = "https://huggingface.co/lmstudio-community/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf?download=true"
-$DefaultEmbeddedModelSha256 = "0ffb122c8b6921f13cbc34186e052524d0b5803b17f4867b7197a561400b3770"
-$DefaultEmbeddedModelLabel = "Gemma 4 E4B Q4_K_M"
-$DefaultEmbeddedMmprojFile = "mmproj-gemma-4-E4B-it-BF16.gguf"
+$DefaultEmbeddedModelUrl = "https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/main/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf?download=true"
+$DefaultEmbeddedModelSha256 = "df0fd4ee07072c607c29a0a1cb4f98918426cca12f45a2776bdd6ee6d09a4de3"
+$DefaultEmbeddedModelLabel = "Gemma 4 E4B QAT Q4_K_XL"
+$DefaultEmbeddedMmprojFile = "mmproj-BF16.gguf"
 $DefaultEmbeddedMmprojPath = Join-Path $EmbeddedModelsDir $DefaultEmbeddedMmprojFile
 $DefaultEmbeddedMmprojMarker = Join-Path $EmbeddedModelsDir ".jin_default_mmproj"
-$DefaultEmbeddedMmprojUrl = "https://huggingface.co/lmstudio-community/gemma-4-E4B-it-GGUF/resolve/main/mmproj-gemma-4-E4B-it-BF16.gguf?download=true"
-$DefaultEmbeddedMmprojSha256 = "bdfc4935857658dfdc8d1adebfa3897c2fec8b3323410f4f73ade36d6efa02be"
+$DefaultEmbeddedMmprojUrl = "https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/main/mmproj-BF16.gguf?download=true"
+$DefaultEmbeddedMmprojSha256 = "7c9bafa27f82d658eda805c1d82ef62bb0368e1ff75f64f77de58ad318beaaf9"
 $DefaultEmbeddedMmprojLabel = "Gemma 4 E4B vision projector"
 $EmbeddedBrainHost = "127.0.0.1"
 $EmbeddedBrainPort = 12345
 $EmbeddedBrainBaseUrl = "http://$EmbeddedBrainHost`:$EmbeddedBrainPort"
 $LmStudioBaseUrl = "http://127.0.0.1:1234"
-$EmbeddedBrainModelId = "google/gemma-4-e4b"
+$EmbeddedBrainModelId = "gemma-4-e4b-it-qat"
 $EmbeddedBrainDefaultContext = 8192
 $EmbeddedBrainMaxContext = 32768
 $EmbeddedBrainContextPath = Join-Path $LauncherDir "brain_context.txt"
@@ -1528,6 +1528,37 @@ function Test-DefaultEmbeddedModel {
     return $false
 }
 
+function Select-EmbeddedModelAssets {
+    $quasarModelFile = "gemma-4-E4B-it-QUASAR-Q4_0.gguf"
+    $quasarMmprojFile = "mmproj-gemma-4-E4B-it-QUASAR-BF16.gguf"
+    if ($script:ConfigExistedAtLaunch) {
+        $markedModel = Get-Content -LiteralPath $DefaultEmbeddedModelMarker -TotalCount 1 -ErrorAction SilentlyContinue
+        $markedMmproj = Get-Content -LiteralPath $DefaultEmbeddedMmprojMarker -TotalCount 1 -ErrorAction SilentlyContinue
+        $quasarMarked = $markedModel -eq $quasarModelFile -or $markedMmproj -eq $quasarMmprojFile
+        $legacyMarked = $markedModel -eq $DefaultEmbeddedModelFile -and $markedMmproj -eq $DefaultEmbeddedMmprojFile
+        $quasarPresent = (Test-Path -LiteralPath (Join-Path $EmbeddedModelsDir $quasarModelFile)) -or
+            (Test-Path -LiteralPath (Join-Path $EmbeddedModelsDir $quasarMmprojFile))
+
+        # The markers survive a restart. A partial QUASAR cache still selects
+        # QUASAR so startup can fetch the missing asset using the normal path.
+        if (-not $quasarMarked -and ($legacyMarked -or -not $quasarPresent) -and
+                (Test-DefaultEmbeddedModel) -and (Test-DefaultEmbeddedMmproj)) {
+            return
+        }
+    }
+
+    $script:DefaultEmbeddedModelRepo = "QUASAR-QAT/gemma-4-E4B-it-QUASAR-Q4_0-GGUF"
+    $script:DefaultEmbeddedModelFile = $quasarModelFile
+    $script:DefaultEmbeddedModelPath = Join-Path $EmbeddedModelsDir $DefaultEmbeddedModelFile
+    $script:DefaultEmbeddedModelUrl = "https://huggingface.co/$DefaultEmbeddedModelRepo/resolve/main/$($DefaultEmbeddedModelFile)?download=true"
+    $script:DefaultEmbeddedModelSha256 = "7d6269096c9acbce4422fd1aa3a249436b01288868961e48ca9bb2541997f669"
+    $script:DefaultEmbeddedModelLabel = "Gemma 4 E4B Instruct QUASAR Q4_0"
+    $script:DefaultEmbeddedMmprojFile = $quasarMmprojFile
+    $script:DefaultEmbeddedMmprojPath = Join-Path $EmbeddedModelsDir $DefaultEmbeddedMmprojFile
+    $script:DefaultEmbeddedMmprojUrl = "https://huggingface.co/$DefaultEmbeddedModelRepo/resolve/main/mmproj-gemma-4-E4B-it-BF16.gguf?download=true"
+    $script:DefaultEmbeddedMmprojSha256 = "305fc748d45cd1960c656165cb2588848431d7866328877285ea28863f19c137"
+}
+
 function Ensure-DefaultEmbeddedModel {
     if (Test-DefaultEmbeddedModel) {
         return [pscustomobject]@{
@@ -1544,7 +1575,7 @@ function Ensure-DefaultEmbeddedModel {
     }
 
     if (Test-Path -LiteralPath $DefaultEmbeddedModelPath) {
-        Remove-Item -LiteralPath $DefaultEmbeddedModelPath -Force
+        Fail-WithMessage "Existing embedded model failed verification and was kept at $DefaultEmbeddedModelPath."
     }
     if (Test-Path -LiteralPath $DefaultEmbeddedModelMarker) {
         Remove-Item -LiteralPath $DefaultEmbeddedModelMarker -Force
@@ -1651,7 +1682,7 @@ function Ensure-DefaultEmbeddedMmproj {
     }
 
     if (Test-Path -LiteralPath $DefaultEmbeddedMmprojPath) {
-        Remove-Item -LiteralPath $DefaultEmbeddedMmprojPath -Force
+        Fail-WithMessage "Existing embedded vision projector failed verification and was kept at $DefaultEmbeddedMmprojPath."
     }
     if (Test-Path -LiteralPath $DefaultEmbeddedMmprojMarker) {
         Remove-Item -LiteralPath $DefaultEmbeddedMmprojMarker -Force
@@ -1757,10 +1788,21 @@ function Start-EmbeddedBrain {
         Fail-WithMessage "Embedded Gemma vision projector is missing."
     }
 
+    # The API alias stays stable across model upgrades. Check the loaded weights by path.
+    $brainReady = Test-EmbeddedBrainReady
+    if ($brainReady) {
+        $props = Invoke-RestMethod -Uri "$EmbeddedBrainBaseUrl/props" -TimeoutSec 2 -ErrorAction Stop
+        $expectedModel = [System.IO.Path]::GetFullPath($DefaultEmbeddedModelPath)
+        if (-not $props.model_path -or
+                [System.IO.Path]::GetFullPath([string]$props.model_path) -ine $expectedModel) {
+            Fail-WithMessage "The running embedded Brain uses a different model. Stop it before starting the selected model."
+        }
+    }
+
     Set-PythonConfigValue "BRAIN_API_BASE" $EmbeddedBrainBaseUrl
     Set-PythonConfigValue "BRAIN_MODEL_UID" $EmbeddedBrainModelId
 
-    if (Test-EmbeddedBrainReady) {
+    if ($brainReady) {
         $script:LlamaOwned = $false
         return [pscustomobject]@{ State = "EXISTING"; BaseUrl = $EmbeddedBrainBaseUrl; Model = $EmbeddedBrainModelId }
     }
@@ -3262,7 +3304,10 @@ try {
     }
 
     # External model selection must be interactive before Python setup.
-    if ($script:BrainIsEmbedded) { Initialize-PythonRuntime }
+    if ($script:BrainIsEmbedded) {
+        Select-EmbeddedModelAssets
+        Initialize-PythonRuntime
+    }
 
     if ($script:BrainIsEmbedded) {
         Write-BootLine "LLAMA" "checking embedded runtime" "WORK"

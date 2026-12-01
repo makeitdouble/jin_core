@@ -45,7 +45,7 @@ A current implementation can still violate a product decision. Do not hide that.
 - Session-action history is structured continuity data. Preserve supported part metadata across persistence/bootstrap (for example JIN_COLOR `parts[].colors`), not only the visible action text.
 - JIN color belongs to server `RuntimeContext` and its disk checkpoint/actions. Browser room state is only a projection; it never outranks disk on reload.
 - Ordinary Brain turns include the previous successful reasoning block. Its projection keeps both edges and may replace only the middle with an explicit `CUTTED N chars` separator; action/recovery follow-ups build their own reasoning context and must not duplicate the ordinary block.
-- `<PREVIOUS_CHAT_MESSAGES>` is bounded by the newest five pairs, not by a per-message character cap. Preserve each selected USER/JIN message in full; normalize physical newlines to literal `\\n` without silently truncating content.
+- `<PREVIOUS_CHAT_MESSAGES>` is bounded by the newest three pairs, not by a per-message character cap. Preserve each selected USER/JIN message in full; normalize physical newlines to literal `\\n` without silently truncating content.
 - Archived restore intentionally stages historical resources and replays them through the real action path after the one-shot restore response. Do not add a second late apply path.
 - Anonymous mode permits ASSET_ACTION writes to assets and explicitly linked folders under normal path/overwrite guards. Other restricted writes and shadow-mode restrictions remain in force; anonymous memory retains its separate profile.
 
@@ -84,7 +84,7 @@ Before introducing any visual state, find and reuse the closest existing JIN UI 
 - Bubble skins are `dark`, `light`, and `bamboo`. Normal theme defaults to dark and Win95 to light; a user-selected skin that differs from the theme default is pinned across theme changes. Preserve `jin_bubble_skin` / `jin_bubble_skin_pinned` semantics.
 - Live Avatar scaffold rings do not rotate. Scaffold rings/rays use the same context-pressure color as the context meter; ray peak opacity scales from about 0.10 to 0.70 with pressure and breathes to zero on a 30-second cycle. Center hide must include scaffold, runtime/memory rings, file ring/dots, and center rings, then enter dormant mode after the 420 ms fade so hidden animations stop.
 - For bootstrap/restore visual fixes, locate every writer and prove there is one authoritative final apply path.
-- Normal bootstrap renders at most the five newest real USER moves with their JIN/reasoning when present, followed by a divider dated to the last message in that source session (JIN completion, otherwise USER; omit it when timestamps are unavailable). Preserve USER-only interrupted/action-only moves without manufacturing an empty JIN bubble, and do not duplicate this tail during explicit archived restore.
+- Normal bootstrap renders at most the three newest real USER moves with their JIN/reasoning when present, followed by a divider dated to the last message in that source session (JIN completion, otherwise USER; omit it when timestamps are unavailable). Preserve USER-only interrupted/action-only moves without manufacturing an empty JIN bubble, and do not duplicate this tail during explicit archived restore.
 - The first bootstrap color transition is the one 2-second transition; ordinary/live color changes use the shared 333 ms avatar-and-scene transition. Do not restore an old tint queue or add a second transition writer.
 - Session-action interruption telemetry is causal UI state: validator/reasoning loops and context/output-limit recovery entries must be recorded/emitted when detected, before automatic follow-up/recovery starts.
 - L-T rows use a short default preview (currently 50 characters), but a fact that is bubbled by reference/citation/context-loaded state must show its full value rather than a truncated citation.
@@ -133,7 +133,7 @@ At minimum, run the checks that apply to the change:
 - dialogue-tail freshness independent of runtime `saved_at`, disk-source selection after physical deletion, write-failure preservation, and the disk USER-count clear barrier across multiple tabs;
 - structured session-action metadata round trip (including JIN_COLOR swatch/hex hover);
 - JIN_COLOR server-context -> raw runtime log/checkpoint event -> disk bootstrap -> one `session_actions_update` reconciliation round trip, including physical-reload and stale-source replacement;
-- full-text recent-message context tests beyond the former character cap, including physical-newline escaping and the five-pair limit;
+- full-text recent-message context tests beyond the former character cap, including physical-newline escaping and the three-pair limit;
 - ordinary-turn previous-reasoning inclusion and middle-crop tests, plus absence of duplicate ordinary reasoning in action/recovery follow-ups;
 - chunk-boundary tests for stream/action parsing;
 - legacy-record + modern-record tests for compatibility/timestamps;

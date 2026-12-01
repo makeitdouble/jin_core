@@ -49,7 +49,7 @@ class SessionBootstrapChatTailTests(unittest.TestCase):
         self.assertNotIn("stale action intent", dialog)
 
 
-    def test_archive_tail_keeps_six_newest_user_moves_with_reasoning(self):
+    def test_archive_tail_keeps_three_newest_complete_user_moves_with_reasoning(self):
         entries = []
         reasoning = {}
         for turn in range(1, 8):
@@ -77,9 +77,6 @@ class SessionBootstrapChatTailTests(unittest.TestCase):
         self.assertEqual(
             [(turn["user"], turn["jin"]) for turn in turns],
             [
-                ("user 2", "jin 2"),
-                ("user 3", ""),
-                ("user 4", "jin 4"),
                 ("user 5", "jin 5"),
                 ("user 6", "jin 6"),
                 ("user 7", "jin 7"),
@@ -88,9 +85,6 @@ class SessionBootstrapChatTailTests(unittest.TestCase):
         self.assertEqual(
             [turn.get("reasoning", "") for turn in turns],
             [
-                "reasoning 2",
-                "",
-                "reasoning 4",
                 "reasoning 5",
                 "reasoning 6",
                 "reasoning 7",
@@ -98,7 +92,7 @@ class SessionBootstrapChatTailTests(unittest.TestCase):
         )
 
 
-    def test_lineage_tail_backfills_five_completed_turns_before_stopped_child(self):
+    def test_lineage_tail_backfills_three_completed_turns_before_stopped_child(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             date_dir = root / "2026-09-07"
@@ -162,8 +156,6 @@ class SessionBootstrapChatTailTests(unittest.TestCase):
             self.assertEqual(
                 [turn["user"] for turn in turns],
                 [
-                    "old user 2",
-                    "old user 3",
                     "old user 4",
                     "old user 5",
                     "old user 6",
@@ -172,7 +164,7 @@ class SessionBootstrapChatTailTests(unittest.TestCase):
             )
             self.assertEqual(
                 [turn["source_session_id"] for turn in turns],
-                [previous_id] * 5 + [child_id],
+                [previous_id] * 3 + [child_id],
             )
             self.assertEqual(turns[-1]["jin"], "")
 

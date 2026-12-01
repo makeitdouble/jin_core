@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from websocket.logger import WebSocketLogger
 
 
-RECENT_MESSAGES_MAX_PAIRS = 5
+RECENT_MESSAGES_MAX_PAIRS = 3
 DEFAULT_JIN_COLOR = "#1f4f8f"
 DEFAULT_JIN_SIZE_TEXT = "120px"
 DEFAULT_JIN_SPEED_TEXT = "900px/s"
@@ -336,6 +336,8 @@ class RuntimeContext:
     runtime_conversation_activity_diff: float | None = None
 
     turn_number: int = 0
+    conversation_step: int = 0
+    runtime_current_conversation_step: int | None = None
 
     runtime_turn_counter: int = 0
 

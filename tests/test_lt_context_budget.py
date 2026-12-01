@@ -96,5 +96,35 @@ class LTContextBudgetTests(unittest.TestCase):
         )
 
 
+    def test_focus_survives_budget_and_strongest_wins_when_only_one_fits(self):
+        context = SimpleNamespace(
+            runtime_memory_attention_lt_focus_ids=["F2", "F3"],
+            runtime_long_term_memory_store={"facts": [
+                {"id": "F1", "last_mentioned_at": "2026-11-30T12:00:00Z"},
+                {"id": "F2", "last_mentioned_at": "2026-09-01T12:00:00Z"},
+                {"id": "F3", "last_mentioned_at": "2026-10-01T12:00:00Z"},
+            ]},
+        )
+        prompt = "<LONG_TERM_MEMORY>\nsecond [ id: F2 ]\nthird [ id: F3 ]\nfirst [ id: F1 ]\n</LONG_TERM_MEMORY>"
+        for limit, expected in [(1, ["F2"]), (2, ["F2", "F3"]), (3, ["F2", "F3", "F1"])]:
+            with self.subTest(limit=limit):
+                result = limit_long_term_memory_context(context=context, system_prompt=prompt, fact_limit=limit)
+                from runtime.LT_context_budget import get_lt_context_fact_ids
+                self.assertEqual(get_lt_context_fact_ids(result), expected)
+
+    def test_missing_focus_falls_back_to_recency(self):
+        context = SimpleNamespace(
+            runtime_memory_attention_lt_focus_ids=["F99"],
+            runtime_long_term_memory_store={"facts": [
+                {"id": "F1", "last_mentioned_at": "2026-11-30T12:00:00Z"},
+                {"id": "F2", "last_mentioned_at": "2026-09-01T12:00:00Z"},
+            ]},
+        )
+        prompt = "<LONG_TERM_MEMORY>\nold [ id: F2 ]\nnew [ id: F1 ]\n</LONG_TERM_MEMORY>"
+        result = limit_long_term_memory_context(context=context, system_prompt=prompt, fact_limit=1)
+        self.assertIn("[ id: F1 ]", result)
+        self.assertNotIn("[ id: F2 ]", result)
+
+
 if __name__ == "__main__":
     unittest.main()

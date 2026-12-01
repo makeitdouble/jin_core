@@ -92,6 +92,8 @@ class FrameReconnectResumeTests(
                         "First attempt should not matter."
                     )
                 )
+                first_context.runtime_current_turn_id = "user_retry_000072"
+                first_context.runtime_current_conversation_step = 8
 
                 first_task = frame_memory.schedule_runtime_memory_update(
                     context=first_context,
@@ -133,7 +135,8 @@ class FrameReconnectResumeTests(
                     restarted_context.runtime_memory_pending_turns,
                     [
                         {
-                            "turn_id": "", "user_message": "Remember the interrupted turn.",
+                            "turn_id": "user_retry_000072", "conversation_step": 8,
+                            "user_message": "Remember the interrupted turn.",
                             "assistant_message": "I will keep it in FRAME.",
                         },
                     ],
@@ -160,6 +163,11 @@ class FrameReconnectResumeTests(
                 self.assertEqual(
                     restarted_context.runtime_memory_updates,
                     1,
+                )
+                line = restarted_context.runtime_memory_snapshots[-1]["lines"][0]
+                self.assertEqual(
+                    line["created_step_source"],
+                    {"turn_ids": ["user_retry_000072"], "steps": [8], "steps_complete": True},
                 )
                 self.assertTrue(
                     any(

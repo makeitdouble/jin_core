@@ -43,6 +43,7 @@ from runtime.frame_memory_utils import (
     preserve_session_title,
     remove_runtime_response_feedback_text,
     remove_runtime_user_idle_lines,
+    strip_frame_step_metadata,
 )
 from utils.actions import (
     remove_active_memory_entries,
@@ -342,15 +343,13 @@ async def summarize_runtime_memory_pending_turns(
         )
     )
     stored_initial_memory = remove_active_memory_entries(
-        stored_initial_memory
+        strip_frame_step_metadata(stored_initial_memory)
     )
     initial_memory = stored_initial_memory
 
-    context.runtime_memory = remove_runtime_response_feedback_text(
-        getattr(
-            context,
-            "runtime_memory",
-            "",
+    context.runtime_memory = strip_frame_step_metadata(
+        remove_runtime_response_feedback_text(
+            getattr(context, "runtime_memory", ""),
         )
     )
     context.runtime_memory_stable = stored_initial_memory
@@ -367,6 +366,7 @@ async def summarize_runtime_memory_pending_turns(
         updated_memory = extract_runtime_memory_text(
             response,
         )
+        updated_memory = strip_frame_step_metadata(updated_memory)
         updated_memory = normalize_compound_runtime_memory_lines(
             updated_memory
         )
@@ -663,11 +663,15 @@ def schedule_runtime_memory_update(
             user_message=user_message,
         )
 
-    context.runtime_memory_pending_turns.append({
+    turn = {
         "turn_id": str(getattr(context, "runtime_current_turn_id", "") or ""),
         "user_message": user_message,
         "assistant_message": assistant_message,
-    })
+    }
+    step = getattr(context, "runtime_current_conversation_step", None)
+    if type(step) is int and step > 0:
+        turn["conversation_step"] = step
+    context.runtime_memory_pending_turns.append(turn)
 
     if len(context.runtime_memory_pending_turns) == 1:
         context.runtime_memory_pending_base_updates = getattr(

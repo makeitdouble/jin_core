@@ -503,7 +503,7 @@ For explicit URL restore, the server archive owns dialogue, reasoning, FRAME, Se
 
 **Status:** Accepted / implemented
 
-`<PREVIOUS_CHAT_MESSAGES>` contains the newest five recent USER/JIN pairs. Every selected message body is preserved in full after newline normalization, literal `\\n` serialization, whitespace trimming, and XML escaping. There is no per-message character cap.
+`<PREVIOUS_CHAT_MESSAGES>` contains the newest three recent USER/JIN pairs. Every selected message body is preserved in full after newline normalization, literal `\\n` serialization, whitespace trimming, and XML escaping. There is no per-message character cap.
 
 **Why:** pair-count bounding already limits history breadth; silently cutting the substance of one selected message breaks exact conversational continuity.
 

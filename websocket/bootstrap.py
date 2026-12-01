@@ -25,6 +25,7 @@ from runtime.frame_memory_utils import (
     parse_runtime_memory_lines,
     remove_runtime_user_idle_lines,
     strip_runtime_memory_line_metadata,
+    strip_frame_step_metadata,
 )
 from runtime.telemetry import send_telemetry
 from runtime.memory_edit import frame_memory_write_busy
@@ -1345,10 +1346,7 @@ def clean_bootstrap_runtime_memory(
 
     cleaned = remove_active_memory_entries(
         remove_runtime_user_idle_lines(
-            clean_bootstrap_memory(
-                value,
-                limit=limit,
-            )
+            strip_frame_step_metadata(clean_bootstrap_memory(value, limit=limit))
         )
     ).strip()
 
@@ -2573,6 +2571,10 @@ def apply_session_bootstrap(
     apply_bootstrap_tool_results(
         context,
         message_data,
+    )
+
+    _raise_runtime_counter_floor(
+        context, "conversation_step", parse_bootstrap_counter(message_data.get("conversation_step")),
     )
 
     is_archived_restore = bool(

@@ -2412,6 +2412,12 @@ def _build_session_restore_payload(session_id: str, *, root=None) -> dict | None
         entry for entry in visible_entries
         if str(entry.get("role", "")).strip().lower() == "user"
     ]
+    conversation_step = 0
+    for entry in user_entries:
+        step = entry.get("conversation_step")
+        conversation_step = max(
+            conversation_step + 1, step if type(step) is int else 0,
+        )
 
     latest_reasoning = ""
     latest_jin_text = ""
@@ -2609,6 +2615,7 @@ def _build_session_restore_payload(session_id: str, *, root=None) -> dict | None
         "tool_results": tool_results,
         "runtime_turn_counter": max_turn,
         "turn_number": max_turn,
+        "conversation_step": conversation_step,
         "current_jin_color": (
             _latest_runtime_jin_color(entries)
             or trusted_values.get("JIN_COLOR", "")

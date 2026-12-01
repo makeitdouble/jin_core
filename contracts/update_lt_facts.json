@@ -14,7 +14,7 @@
     },
     "schema": [
       "<UPDATE_LT_FACTS>",
-      "Write concise English instruction. Update/merge: name exact F<number> IDs. Create: describe the new fact.",
+      "CREATE: <new durable fact> | UPDATE F<id>: <revised fact> | MERGE F<id>, F<id>[, ...]: <merged fact>",
       "</UPDATE_LT_FACTS>"
     ],
     "rules": [

@@ -509,8 +509,8 @@ async def prepare_current_context_window_prompt(
         # L-T is the one large memory inventory whose prompt projection can shrink
         # safely. Measure the CURRENT prompt without L-T first, then keep a simple
         # 50% -> all / 90% -> one linear budget between those points. Selection is
-        # by last_mentioned_at, while the surviving lines stay in their existing
-        # prompt order. Storage, panel order and memory-attention ordering are not
+        # by Memory Attention focus, then last_mentioned_at; surviving lines
+        # stay in their existing prompt order. Storage, panel order and memory-attention ordering are not
         # touched.
         try:
             from runtime.LT_context_budget import (

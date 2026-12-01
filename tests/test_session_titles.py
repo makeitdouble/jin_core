@@ -144,7 +144,7 @@ class ArchivedSessionIndexTests(unittest.TestCase):
         self.assertEqual(summary["date"], "2026-09-29")
         self.assertEqual(summary["created_at"], "2026-09-29T10:00:00+00:00")
 
-    def test_preview_returns_only_five_newest_complete_pairs(self):
+    def test_preview_returns_only_three_newest_complete_pairs(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             directory = root / "2026-09-28" / "preview-session"
@@ -164,8 +164,8 @@ class ArchivedSessionIndexTests(unittest.TestCase):
                 root=root,
             )
 
-        self.assertEqual(len(preview["pairs"]), 5)
-        self.assertEqual(preview["pairs"][0], {"user": "user 2", "jin": "jin 2"})
+        self.assertEqual(len(preview["pairs"]), 3)
+        self.assertEqual(preview["pairs"][0], {"user": "user 4", "jin": "jin 4"})
         self.assertEqual(preview["pairs"][-1], {"user": "user 6", "jin": "jin 6"})
 
     def test_preview_keeps_user_when_jin_is_empty_or_missing(self):
@@ -190,7 +190,7 @@ class ArchivedSessionIndexTests(unittest.TestCase):
             {"user": "and another thing", "jin": ""},
         ])
 
-    def test_preview_includes_latest_unanswered_turn_in_five_turn_limit(self):
+    def test_preview_includes_latest_unanswered_turn_in_three_turn_limit(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             directory = root / "2026-09-28" / "partial-session"
@@ -208,7 +208,7 @@ class ArchivedSessionIndexTests(unittest.TestCase):
             preview = build_archived_session_preview("partial-session", root=root)
 
         self.assertEqual([pair["user"] for pair in preview["pairs"]],
-                         ["user 3", "user 4", "user 5", "user 6", "unanswered"])
+                         ["user 5", "user 6", "unanswered"])
         self.assertEqual(preview["pairs"][-1]["jin"], "")
 
     def test_preview_handles_attachment_only_and_unkeyed_legacy_turns(self):

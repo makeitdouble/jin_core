@@ -1356,6 +1356,13 @@ async def process_message(
 
         context.runtime_turn_jin_reaction = ""
         context.runtime_turn_user_message = user_text
+        context.runtime_current_conversation_step = None
+        if is_user_retry:
+            context.runtime_current_conversation_step = getattr(context, "conversation_step", 0) or None
+        elif not is_action_guard_retry and not is_session_restore_resume and user_text.strip():
+            # The accepted USER move keeps its step even if Brain is stopped.
+            context.conversation_step = getattr(context, "conversation_step", 0) + 1
+            context.runtime_current_conversation_step = context.conversation_step
         context.runtime_turn_started_at = time.time()
         context.runtime_turn_counter = (
             getattr(
