@@ -8,7 +8,7 @@ if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
 $names = @('Initialize-PythonRuntime', 'Start-JinBackend', 'Start-ModelSwitch',
     'Test-LauncherConfigReady', 'Refresh-Runtimes', 'Normalize-BaseUrl',
     'Test-AutoBaseValue', 'Test-AutoModelValue', 'Sync-CursorsToSelected',
-    'Get-ModelIndex', 'Clamp-Cursor')
+    'Get-ModelIndex', 'Clamp-Cursor', 'Select-EmbeddedModelAssets')
 $ast.FindAll({ param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
     $node.Name -in $names
@@ -41,6 +41,8 @@ function Get-EndpointState {
             [pscustomobject]@{Id='model-a'; Loaded=$false; LoadedContext=0},
             [pscustomobject]@{Id='model-b'; Loaded=$false; LoadedContext=0})}
 }
+function Test-DefaultEmbeddedModel { return $script:VerifiedLegacyAssets }
+function Test-DefaultEmbeddedMmproj { return $script:VerifiedLegacyAssets }
 function Ensure-LlamaRuntime { return [pscustomobject]@{Server='test'; Build='test'; State='CACHED'} }
 function Ensure-DefaultEmbeddedModel { return [pscustomobject]@{Path='test'; Repo='test'; State='CACHED'} }
 function Ensure-DefaultEmbeddedMmproj { return [pscustomobject]@{Path='test'; State='CACHED'} }
@@ -56,9 +58,14 @@ function Start-Process {
 }
 function Assert { param($Condition, $Message) if (-not $Condition) { throw $Message } }
 
-foreach ($scenario in @('fresh', 'resume-empty', 'configured', 'embedded', 'failure', 'attached')) {
+foreach ($scenario in @('fresh', 'resume-empty', 'configured', 'embedded', 'embedded-legacy', 'failure', 'attached')) {
     $script:Calls = New-Object System.Collections.ArrayList
-    $script:EmbeddedTest = $scenario -eq 'embedded'
+    $script:EmbeddedTest = $scenario -in @('embedded', 'embedded-legacy')
+    $script:VerifiedLegacyAssets = $scenario -eq 'embedded-legacy'
+    $EmbeddedModelsDir = [System.IO.Path]::GetTempPath()
+    $script:DefaultEmbeddedModelFile = 'legacy.gguf'
+    $DefaultEmbeddedModelMarker = Join-Path $EmbeddedModelsDir 'jin-launcher-test-unused-model-marker'
+    $DefaultEmbeddedMmprojMarker = Join-Path $EmbeddedModelsDir 'jin-launcher-test-unused-mmproj-marker'
     $script:FailDependencies = $scenario -eq 'failure'
     $script:AppAlreadyReady = $scenario -eq 'attached'
     $script:PythonExe = ''
@@ -105,7 +112,89 @@ foreach ($scenario in @('fresh', 'resume-empty', 'configured', 'embedded', 'fail
     Assert ($script:Calls.IndexOf('dependencies') -lt $script:Calls.IndexOf('backend')) 'Backend preceded dependencies'
     Assert (@($script:Calls | Where-Object { $_ -eq 'dependencies' }).Count -eq 1) 'Duplicate preparation'
     if ($script:EmbeddedTest) {
+        if ($script:VerifiedLegacyAssets) {
+            Assert ($DefaultEmbeddedModelFile -eq 'legacy.gguf') 'Configured installation lost its verified model'
+        } else {
+            Assert ($DefaultEmbeddedModelFile -eq 'gemma-4-E4B-it-QUASAR-Q4_0.gguf') 'Embedded default is not QUASAR'
+            Assert ($DefaultEmbeddedModelUrl -like 'https://huggingface.co/QUASAR-QAT/*') 'Wrong QUASAR download source'
+        }
         Assert ($script:Calls.IndexOf('dependencies') -lt $script:Calls.IndexOf('embedded')) 'Embedded setup order changed'
     }
 }
 Write-Output 'PASS: immediate picker, Enter, resumed config, configured/embedded startup, attachment and failure'
+
+
+# Simulate independent launcher processes by reloading the legacy defaults
+# each time while leaving the model files and cached marker contents on disk.
+$EmbeddedModelsDir = Join-Path ([System.IO.Path]::GetTempPath()) ('jin-model-selection-' + [guid]::NewGuid().ToString('N'))
+[void][System.IO.Directory]::CreateDirectory($EmbeddedModelsDir)
+$DefaultEmbeddedModelMarker = Join-Path $EmbeddedModelsDir '.jin_default_model'
+$DefaultEmbeddedMmprojMarker = Join-Path $EmbeddedModelsDir '.jin_default_mmproj'
+$quasarModel = 'gemma-4-E4B-it-QUASAR-Q4_0.gguf'
+$quasarProjector = 'mmproj-gemma-4-E4B-it-QUASAR-BF16.gguf'
+$legacyModel = 'legacy.gguf'
+$legacyProjector = 'legacy-projector.gguf'
+$script:VerifiedLegacyAssets = $true
+try {
+    foreach ($file in @($legacyModel, $legacyProjector)) {
+        [System.IO.File]::WriteAllText((Join-Path $EmbeddedModelsDir $file), $file)
+    }
+    foreach ($restart in @('legacy', 'fresh', 'both', 'marked', 'marked-projector-only', 'legacy-marked')) {
+        $script:DefaultEmbeddedModelFile = $legacyModel
+        $script:DefaultEmbeddedMmprojFile = $legacyProjector
+        $script:ConfigExistedAtLaunch = $restart -ne 'fresh'
+        if ($restart -eq 'marked') {
+            [System.IO.File]::WriteAllText($DefaultEmbeddedModelMarker, $quasarModel)
+            [System.IO.File]::WriteAllText($DefaultEmbeddedMmprojMarker, $quasarProjector)
+        } elseif ($restart -eq 'marked-projector-only') {
+            [System.IO.File]::WriteAllText($DefaultEmbeddedModelMarker, $legacyModel)
+        } elseif ($restart -eq 'legacy-marked') {
+            [System.IO.File]::WriteAllText($DefaultEmbeddedMmprojMarker, $legacyProjector)
+        }
+        Select-EmbeddedModelAssets
+        $expected = if ($restart -in @('legacy', 'legacy-marked')) { $legacyModel } else { $quasarModel }
+        Assert ($DefaultEmbeddedModelFile -eq $expected) "Wrong model on $restart restart"
+        foreach ($file in @($legacyModel, $legacyProjector)) {
+            Assert ([System.IO.File]::ReadAllText((Join-Path $EmbeddedModelsDir $file)) -eq $file) "$restart changed legacy asset $file"
+        }
+        if ($restart -eq 'fresh') {
+            [System.IO.File]::WriteAllText($DefaultEmbeddedModelPath, $quasarModel)
+            [System.IO.File]::WriteAllText($DefaultEmbeddedMmprojPath, $quasarProjector)
+        }
+    }
+
+    foreach ($name in @('Start-EmbeddedBrain', 'Ensure-DefaultEmbeddedModel', 'Ensure-DefaultEmbeddedMmproj', 'Fail-WithMessage')) {
+        $definition = $ast.Find({ param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+        }, $false)
+        . ([scriptblock]::Create($definition.Extent.Text))
+    }
+    function Test-EmbeddedBrainReady { return $true }
+    function Invoke-RestMethod { return @{model_path = $script:RunningModelPath} }
+    $script:DefaultEmbeddedModelPath = Join-Path $EmbeddedModelsDir $quasarModel
+    $script:DefaultEmbeddedMmprojPath = Join-Path $EmbeddedModelsDir $quasarProjector
+    $LlamaServerExe = $SourcePath
+    $EmbeddedBrainModelId = 'google/gemma-4-e4b'
+    $script:RunningModelPath = Join-Path $EmbeddedModelsDir $legacyModel
+    $script:Config.BRAIN_MODEL_UID = 'existing-config'
+    try { Start-EmbeddedBrain; throw 'Expected launcher to reject the legacy process' }
+    catch { Assert ($_.Exception.Message -like '*uses a different model*') $_.Exception.Message }
+    Assert ($script:Config.BRAIN_MODEL_UID -eq 'existing-config') 'Rejected attach rewrote the configuration'
+    $script:RunningModelPath = $DefaultEmbeddedModelPath
+    $started = Start-EmbeddedBrain
+    Assert ($started.State -eq 'EXISTING' -and $started.Model -eq $EmbeddedBrainModelId) 'Matching QUASAR process was not reused'
+
+    $script:VerifiedLegacyAssets = $false
+    foreach ($command in @('Ensure-DefaultEmbeddedModel', 'Ensure-DefaultEmbeddedMmproj')) {
+        try { & $command; throw "Expected $command to keep the unverified asset" }
+        catch { Assert ($_.Exception.Message -like '*failed verification and was kept*') $_.Exception.Message }
+    }
+    Assert ([IO.File]::ReadAllText($DefaultEmbeddedModelPath) -eq $quasarModel) 'Verification changed the model file'
+    Assert ([IO.File]::ReadAllText($DefaultEmbeddedMmprojPath) -eq $quasarProjector) 'Verification changed the projector file'
+} finally {
+    foreach ($file in @($legacyModel, $legacyProjector, $quasarModel, $quasarProjector, '.jin_default_model', '.jin_default_mmproj')) {
+        [System.IO.File]::Delete((Join-Path $EmbeddedModelsDir $file))
+    }
+    [System.IO.Directory]::Delete($EmbeddedModelsDir)
+}
+Write-Output 'PASS: repeated embedded restarts, mixed asset caches, alias reuse, and preservation of installed files'

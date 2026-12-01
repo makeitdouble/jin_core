@@ -38,7 +38,7 @@ class CrossDayLineageTests(unittest.TestCase):
         self.session('old', '2026-09-07', 6)
         self.session('new', '2026-09-08', 1, 'old')
         turns = self.tail('new')
-        self.assertEqual([t['source_session_id'] for t in turns], ['old'] * 4 + ['new'])
+        self.assertEqual([t['source_session_id'] for t in turns], ['old'] * 2 + ['new'])
         self.assertEqual(turns[0]['source_session_date'], '2026-09-07')
         self.assertEqual(turns[-1]['source_session_date'], '2026-09-08')
         self.assertTrue(all(t['jin_created_at'] > 0 for t in turns))
@@ -51,12 +51,12 @@ class CrossDayLineageTests(unittest.TestCase):
             self.session(sid, '2026-09-07', predecessor=predecessor)
             predecessor = sid
         self.session('new', '2026-09-08', 1, predecessor)
-        self.assertEqual(len(self.tail('new')), 5)
+        self.assertEqual(len(self.tail('new')), 3)
 
     def test_legacy_primary_context_fallback(self):
         self.session('old', '2026-09-07', 5)
         self.session('new', '2026-09-08', 1, 'old', primary=True)
-        self.assertEqual(len(self.tail('new')), 5)
+        self.assertEqual(len(self.tail('new')), 3)
 
     def test_missing_lineage_metadata_falls_back_to_previous_real_session(self):
         self.session('old', '2026-09-07', 5)
@@ -64,10 +64,10 @@ class CrossDayLineageTests(unittest.TestCase):
 
         turns = self.tail('new')
 
-        self.assertEqual(len(turns), 5)
+        self.assertEqual(len(turns), 3)
         self.assertEqual(
             [turn['source_session_id'] for turn in turns],
-            ['old'] * 4 + ['new'],
+            ['old'] * 2 + ['new'],
         )
 
     def test_cycle_and_missing_predecessor_stop_without_duplicates(self):

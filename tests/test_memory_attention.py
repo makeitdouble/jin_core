@@ -12,6 +12,13 @@ from runtime.memory_attention import (
 
 
 class MemoryAttentionTests(unittest.TestCase):
+    def test_numeric_tokens_keep_exact_values(self):
+        from runtime.memory_attention import lexical_memory_match
+
+        self.assertGreater(lexical_memory_match("27,4318", "27.4318"), 0.0)
+        self.assertEqual(lexical_memory_match("27.4318", "27.4319"), 0.0)
+        self.assertEqual(lexical_memory_match("879120", "879121"), 0.0)
+
     def make_context(self, *, turns=None, facts=None):
         return SimpleNamespace(
             runtime_recent_turns=list(turns or []),

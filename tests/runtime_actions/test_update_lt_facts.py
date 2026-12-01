@@ -100,7 +100,10 @@ class RuntimeUpdateLTFactsTests(unittest.IsolatedAsyncioTestCase):
         instructions = build_runtime_action_contract_instructions(
             RUNTIME_ACTION_UPDATE_LT_FACTS
         )
-        self.assertIn("Write the fact in concise English", instructions)
+        self.assertIn(
+            "CREATE: <new durable fact> | UPDATE F<id>: <revised fact> | MERGE F<id>, F<id>[, ...]: <merged fact>",
+            instructions,
+        )
         normalized_instructions = instructions.casefold()
         self.assertIn("update or merge", normalized_instructions)
         self.assertIn("create", normalized_instructions)
@@ -879,6 +882,82 @@ class RuntimeUpdateLTFactsTests(unittest.IsolatedAsyncioTestCase):
             and event.get("detail") == "Queued for L-T update."
             for event in lifecycle
         ))
+
+    def test_legacy_payloads_preserve_operation_and_targets(self):
+        for payload, targets in (
+            ("Update F1 with the clarified wording.", ["F1"]),
+            ("Merge F1 and F2 into one fact: both describe the same object.", ["F1", "F2"]),
+            ("F1: record the revised text", ["F1"]),
+            ({"fact_ids": ["F1"], "message": "Update wording for the left panel"}, ["F1"]),
+            ({"fact_ids": ["F2", "F3"], "message": "Combine these two records"}, ["F2", "F3"]),
+            ({"fact_ids": ["F2"], "message": "CREATE: legacy caller supplied an ID"}, []),
+            ({"message": "UPDATE F3: trim the text about F7"}, ["F3"]),
+        ):
+            with self.subTest(payload=payload):
+                text = json.dumps(payload) if isinstance(payload, dict) else payload
+                self.assertEqual(parse_update_lt_facts_payload(text)["fact_ids"], targets)
+
+    def test_malformed_update_and_merge_are_never_emitted_as_create(self):
+        for payload in (
+            "UPDATE: missing target", "MERGE: missing targets", "UPDATE F0: invalid ID",
+            "UPDATE_F1: invalid operation", "MERGE/F1/F2: invalid operation",
+            "UPDATEF1: missing separator", "MERGEF1, F2: missing separator",
+            '{"fact_ids":["F1"],"message":"UPDATE F1: truncated JSON"',
+            "UPDATE F1 F2: extra target", "UPDATE F1: ", "MERGE F1: single target",
+            "MERGE F1, F1: repeated target", "MERGE F1, F2, G3: invalid ID",
+            "MERGE F1, F2,: dangling separator", "MERGE F1, F2 / F3: unsupported separator",
+            '{"fact_ids":["F1"],"message":"UPDATE F2: mismatched target"}',
+            '{"fact_ids":["F1","F2"],"message":"MERGE: missing targets"}',
+            '{"fact_ids":["F1"],"message":"UPDATE F0: invalid target"}',
+            '{"fact_ids":[],"message":"Merge the selected records"}',
+        ):
+            with self.subTest(payload=payload):
+                self.assertEqual(parse_update_lt_facts_payload(payload), {})
+                parsed = extract_runtime_actions(
+                    f"<UPDATE_LT_FACTS>{payload}</UPDATE_LT_FACTS>",
+                    enabled_actions=(RUNTIME_ACTION_UPDATE_LT_FACTS,),
+                )
+                self.assertFalse(parsed.actions)
+
+    async def test_explicit_create_collision_is_processed_by_idle_merge(self):
+        from runtime.LT_memory import schedule_lt_memory_idle_update
+
+        original = {
+            "id": "F1", "key": "studio.camera", "category": "project_fact",
+            "value": "A camera with a prime lens.",
+        }
+        service = FakeServiceClient([
+            json.dumps({"action": "create", "new_facts": [{
+                **original, "id": "F700", "value": "A camera with a zoom lens.",
+            }]}),
+            json.dumps({"operations": [{"action": "ignore", "pending_id": "PF1"}]}),
+        ])
+        context = RuntimeContext(
+            websocket=None, emitter=FakeEmitter(), logger=FakeLogger(), clients={"service": service},
+        )
+        context.runtime_long_term_memory_store = normalize_lt_store({"facts": [original]})
+        committed = context.runtime_long_term_memory_store["facts"]
+        action = RuntimeActionCall(
+            name=RUNTIME_ACTION_UPDATE_LT_FACTS,
+            payload=json.dumps({"fact_ids": ["not-an-id", "F1"], "message": "CREATE: describe the zoom lens"}),
+        )
+        self.assertEqual(await apply_runtime_action_calls(
+            context, (action,), action_display_ids={id(action): "update_lt_facts_001"},
+        ), 1)
+        await asyncio.gather(*context.background_tasks)
+        self.assertEqual(context.runtime_long_term_memory_store["facts"], committed)
+        self.assertEqual([row["id"] for row in context.runtime_long_term_memory_store["pending_facts"]], ["PF1"])
+        result_text = json.dumps(context.runtime_tool_results)
+        self.assertIn("pending_fact_ids", result_text)
+        self.assertIn("PF1", result_text)
+        self.assertNotIn("source_fact_ids", result_text)
+
+        merge = schedule_lt_memory_idle_update(context=context, minimum_interval_seconds=0)
+        self.assertIsNotNone(merge)
+        self.assertEqual((await merge)["status"], "completed")
+        self.assertEqual(len(service.calls), 2)
+        self.assertEqual(context.runtime_long_term_memory_store["pending_facts"], [])
+        self.assertEqual(context.runtime_long_term_memory_store["facts"], committed)
 
     async def test_runtime_action_can_update_and_create_in_one_explicit_note(self):
         emitter = FakeEmitter()

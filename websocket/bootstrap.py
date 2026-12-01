@@ -2514,6 +2514,10 @@ def apply_session_bootstrap(
         message_data,
     )
 
+    _raise_runtime_counter_floor(
+        context, "conversation_step", parse_bootstrap_counter(message_data.get("conversation_step")),
+    )
+
     is_archived_restore = bool(
         message_data.get("archived_session_restore")
         and str(message_data.get("source_session_id", "") or "").strip()
